@@ -1,36 +1,50 @@
 import Foundation
 
 enum ConfigBootstrapper {
-    private static let configDirectory = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".config/flick", isDirectory: true)
-    private static let configFile = configDirectory.appendingPathComponent("config", isDirectory: false)
-
     static func createDefaultConfigIfNeeded() {
-        let fileManager = FileManager.default
+        let configURL = ConfigParser.configURL
 
-        if !fileManager.fileExists(atPath: configDirectory.path) {
-            try? fileManager.createDirectory(at: configDirectory, withIntermediateDirectories: true)
-        }
-
-        guard !fileManager.fileExists(atPath: configFile.path) else {
+        guard !FileManager.default.fileExists(atPath: configURL.path) else {
             return
         }
 
-        try? defaultConfig.write(to: configFile, atomically: true, encoding: .utf8)
+        // Ensure the directory exists
+        let dir = configURL.deletingLastPathComponent()
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+
+        try? defaultConfig.write(to: configURL, atomically: true, encoding: .utf8)
     }
 
     private static let defaultConfig = """
     # flick config
-    # {path} resolves to the selected folder path.
+    # {path} is replaced with the selected folder path at runtime.
 
-    item = Open Ghostty Here
-    action = open-app
-    app = /Applications/Ghostty.app
-    args = --working-directory={path}
+    # [[item]]
+    # name = "New .md"
+    # action = "create-file"
+    # args = ["{path}/untitled.md"]
 
-    item = Claude Code Here
-    action = open-app
-    app = /Applications/Ghostty.app
-    args = --working-directory={path} --command=claude
+    # [[item]]
+    # name = "Ghostty"
+    # app = "/Applications/Ghostty.app"
+    # args = ["--working-directory={path}"]
+
+    [[item]]
+    name = "Warp"
+    app = "/Applications/Warp.app"
+    dir = true
+
+    [[item]]
+    name = "VS Code"
+    app = "/Applications/Visual Studio Code.app"
+    dir = true
+
+    [[item]]
+    name = "Claude"
+    app = "/Applications/Ghostty.app"
+    icon = "/Applications/Claude.app"
+    args = ["--working-directory={path}", "--command=/bin/zsh -lc /Users/shou/.local/bin/claude"]
     """
 }

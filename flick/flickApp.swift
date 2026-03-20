@@ -3,51 +3,64 @@ import AppKit
 @main
 final class AppDelegate: NSObject, NSApplicationDelegate {
 
+    private var settingsWindowController: SettingsWindowController?
+    private var launchedByURL = false
+
     static func main() {
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate
-        app.setActivationPolicy(.prohibited)
         app.run()
     }
 
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        suppressUI()
-        ConfigBootstrapper.createDefaultConfigIfNeeded()
-        let event = NSAppleEventManager.shared().currentAppleEvent
-        if event?.eventClass != AEEventClass(kInternetEventClass) {
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // Ensure application(_:open:) is called before didFinishLaunching
+        // so launchedByURL flag is set in time.
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        launchedByURL = true
+        NSApp.setActivationPolicy(.prohibited)
+        for url in urls {
+            handleFlickURL(url)
+        }
+        if settingsWindowController == nil {
             scheduleTermination()
         }
     }
 
-    func application(_ application: NSApplication, open urls: [URL]) {
-        suppressUI()
-        for url in urls {
-            handleFlickURL(url)
-        }
-        scheduleTermination()
-    }
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        ConfigBootstrapper.createDefaultConfigIfNeeded()
 
-    func applicationDidBecomeActive(_ notification: Notification) {
-        suppressUI()
+        if !launchedByURL {
+            NSApp.setActivationPolicy(.regular)
+            showSettingsWindow()
+        }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        suppressUI()
-        return false
+        if !flag && !launchedByURL {
+            NSApp.setActivationPolicy(.regular)
+            showSettingsWindow()
+        }
+        return true
     }
 
-    func application(_ application: NSApplication, shouldSaveApplicationState coder: NSCoder) -> Bool {
-        false
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+        settingsWindowController != nil
     }
 
-    func application(_ application: NSApplication, shouldRestoreApplicationState coder: NSCoder) -> Bool {
-        false
+    // MARK: - Settings Window
+
+    private func showSettingsWindow() {
+        if settingsWindowController == nil {
+            settingsWindowController = SettingsWindowController()
+        }
+        settingsWindowController?.showWindow(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
 
-    func applicationSupportsSecureRestorableState(_ app: NSApplication) -> Bool {
-        false
-    }
+    // MARK: - URL Handling
 
     private func scheduleTermination() {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) {
@@ -55,45 +68,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
-    private func suppressUI() {
-        NSApp.windows.forEach { window in
-            window.orderOut(nil)
-            window.close()
+    private func uniqueFileURL(for path: String) -> URL {
+        let url = URL(fileURLWithPath: path)
+        guard FileManager.default.fileExists(atPath: path) else { return url }
+        let dir = url.deletingLastPathComponent()
+        let name = url.deletingPathExtension().lastPathComponent
+        let ext = url.pathExtension
+        var counter = 2
+        while true {
+            let candidate = dir.appendingPathComponent("\(name) \(counter).\(ext)")
+            if !FileManager.default.fileExists(atPath: candidate.path) {
+                return candidate
+            }
+            counter += 1
         }
-        NSApp.hide(nil)
     }
 
     private func handleFlickURL(_ url: URL) {
         guard url.scheme == "flick",
               let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
-              let queryItems = components.queryItems,
-              let path = queryItems.first(where: { $0.name == "path" })?.value else {
+              let queryItems = components.queryItems else {
             return
         }
 
         switch url.host {
-        case "ghostty":
+        case "open-app":
+            guard let app = queryItems.first(where: { $0.name == "app" })?.value else { return }
+            let dir = queryItems.first(where: { $0.name == "dir" })?.value
+            let args = queryItems.filter { $0.name == "arg" }.compactMap(\.value)
             let task = Process()
             task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            task.arguments = [
-                "-na",
-                "/Applications/Ghostty.app",
-                "--args",
-                "--working-directory=\(path)",
-            ]
+            if let dir = dir {
+                task.arguments = ["-a", app, dir] + (args.isEmpty ? [] : ["--args"] + args)
+            } else {
+                task.arguments = ["-na", app, "--args"] + args
+            }
             try? task.run()
 
-        case "claude":
-            let task = Process()
-            task.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-            task.arguments = [
-                "-na",
-                "/Applications/Ghostty.app",
-                "--args",
-                "--working-directory=\(path)",
-                "--command=/bin/zsh -lc /Users/shou/.local/bin/claude",
-            ]
-            try? task.run()
+        case "create-file":
+            guard let template = queryItems.first(where: { $0.name == "arg" })?.value else { return }
+            let fileURL = uniqueFileURL(for: template)
+            FileManager.default.createFile(atPath: fileURL.path, contents: nil)
+            NSWorkspace.shared.activateFileViewerSelecting([fileURL])
 
         default:
             break
